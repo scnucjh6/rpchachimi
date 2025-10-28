@@ -2,6 +2,10 @@ package cn.edu.scnu.exampleconsumer;
 
 import cn.edu.scnu.examplecommon.model.User;
 import cn.edu.scnu.examplecommon.service.UserService;
+import cn.edu.scnu.rpchachimi.RpcApplication;
+import cn.edu.scnu.rpchachimi.config.ConfigUtils;
+import cn.edu.scnu.rpchachimi.config.RpcConfig;
+import cn.edu.scnu.rpchachimi.constant.RpcConstant;
 import cn.edu.scnu.rpchachimi.proxy.ServiceProxyFactory;
 
 public class EasyConsumerExample {
@@ -21,5 +25,7 @@ public class EasyConsumerExample {
         else {
             System.out.println("user==null");
         }
+
+
     }
 }

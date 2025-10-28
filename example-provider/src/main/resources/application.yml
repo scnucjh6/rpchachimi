@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: example-provider
+
+
+rpc:
+  name: hachimi
+  version: 2.0
+  serverPort: 8080
+  serverHost: localhost
