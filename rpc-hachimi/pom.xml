@@ -75,6 +75,12 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- 添加 Hutool YAML 支持 -->
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-setting</artifactId>
+            <version>5.8.22</version>
+        </dependency>
     </dependencies>
 
 

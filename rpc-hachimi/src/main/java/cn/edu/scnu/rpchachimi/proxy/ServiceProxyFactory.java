@@ -1,6 +1,9 @@
 package cn.edu.scnu.rpchachimi.proxy;
 
 
+import cn.edu.scnu.rpchachimi.RpcApplication;
+import cn.edu.scnu.rpchachimi.config.RpcConfig;
+
 import java.lang.reflect.Proxy;
 
 /**
@@ -16,10 +19,24 @@ public class ServiceProxyFactory {
      * @return
      */
     public static <T> T getProxy(Class<T> serviceClass) {
+
+        RpcConfig rpcConfig = RpcApplication.getRpcConfig();
+
+        if (rpcConfig.isMock()) {
+            return getMockProxy(serviceClass);
+        }
+
         return (T) Proxy.newProxyInstance(
                 serviceClass.getClassLoader(),
                 new Class[]{serviceClass},
                 new ServiceProxy());
+    }
+
+    public static <T> T getMockProxy(Class<T> serviceClass) {
+        return (T) Proxy.newProxyInstance(
+                serviceClass.getClassLoader(),
+                new Class[]{serviceClass},
+                new MockServiceProxy());
     }
 }
 
