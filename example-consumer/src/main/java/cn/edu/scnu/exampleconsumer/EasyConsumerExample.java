@@ -7,8 +7,6 @@ import cn.edu.scnu.rpchachimi.proxy.ServiceProxyFactory;
 public class EasyConsumerExample {
 
     public static void main(String[] args) {
-        //todo 获取实现类
-        // 动态代理
         UserService userService = ServiceProxyFactory.getProxy(UserService.class);
 
 
