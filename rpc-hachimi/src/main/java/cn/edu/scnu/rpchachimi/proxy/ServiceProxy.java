@@ -7,6 +7,8 @@ import cn.edu.scnu.rpchachimi.model.RpcRequest;
 import cn.edu.scnu.rpchachimi.model.RpcResponse;
 import cn.edu.scnu.rpchachimi.serializer.JdkSerializer;
 import cn.edu.scnu.rpchachimi.serializer.Serializer;
+import cn.edu.scnu.rpchachimi.serializer.SerializerFactory;
+import cn.edu.scnu.rpchachimi.serializer.SerializerKeys;
 import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 
@@ -28,7 +30,11 @@ public class ServiceProxy implements InvocationHandler {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         // 指定序列化器
-        Serializer serializer = new JdkSerializer();
+//        final Serializer serializer = new JdkSerializer();
+
+        final Serializer serializer = SerializerFactory.getInstance(RpcApplication.getRpcConfig().getSerializer());
+
+        System.out.println(serializer.getClass());
 
         // 构造请求
         RpcRequest rpcRequest = RpcRequest.builder()

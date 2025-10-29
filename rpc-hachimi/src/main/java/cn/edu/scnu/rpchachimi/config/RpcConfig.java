@@ -1,5 +1,7 @@
 package cn.edu.scnu.rpchachimi.config;
 
+import cn.edu.scnu.rpchachimi.serializer.Serializer;
+import cn.edu.scnu.rpchachimi.serializer.SerializerKeys;
 import lombok.Data;
 
 /**
@@ -29,5 +31,7 @@ public class RpcConfig {
     private Integer serverPort = 8080;
 
     private boolean mock = false;
+
+    private String serializer = SerializerKeys.JDK;
 
 }

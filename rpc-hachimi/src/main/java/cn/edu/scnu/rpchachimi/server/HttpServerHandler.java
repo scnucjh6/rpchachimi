@@ -1,11 +1,13 @@
 package cn.edu.scnu.rpchachimi.server;
 
 
+import cn.edu.scnu.rpchachimi.RpcApplication;
 import cn.edu.scnu.rpchachimi.model.RpcRequest;
 import cn.edu.scnu.rpchachimi.model.RpcResponse;
 import cn.edu.scnu.rpchachimi.registry.LocalRegistry;
 import cn.edu.scnu.rpchachimi.serializer.JdkSerializer;
 import cn.edu.scnu.rpchachimi.serializer.Serializer;
+import cn.edu.scnu.rpchachimi.serializer.SerializerFactory;
 import io.vertx.core.Handler;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerRequest;
@@ -22,7 +24,9 @@ public class HttpServerHandler implements Handler<HttpServerRequest> {
     @Override
     public void handle(HttpServerRequest request) {
         // 指定序列化器
-        final Serializer serializer = new JdkSerializer();
+//        final Serializer serializer = new JdkSerializer();
+        final Serializer serializer = SerializerFactory.getInstance(RpcApplication.getRpcConfig().getSerializer());
+
 
         // 记录日志
         System.out.println("Received request: " + request.method() + " " + request.uri());

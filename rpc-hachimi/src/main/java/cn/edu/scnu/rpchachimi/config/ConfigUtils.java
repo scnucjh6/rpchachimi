@@ -47,7 +47,9 @@ public class ConfigUtils {
             // 将嵌套的Map结构扁平化为Properties可以处理的格式
             Properties properties = new Properties();
             flattenMapToProperties(yamlMap, properties, "");
-            
+
+            System.out.println("Loaded config from " + properties.toString());
+
             Props props = new Props();
             props.putAll(properties);
             return props.toBean(tClass, prefix);
@@ -72,7 +74,7 @@ public class ConfigUtils {
         for (Map.Entry<String, Object> entry : map.entrySet()) {
             String key = entry.getKey();
             Object value = entry.getValue();
-            
+
             String fullKey = StrUtil.isBlank(prefix) ? key : prefix + "." + key;
             
             if (value instanceof Map) {

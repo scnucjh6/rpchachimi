@@ -14,19 +14,19 @@ public class EasyConsumerExample {
         UserService userService = ServiceProxyFactory.getProxy(UserService.class);
 
 
-//        User user = new User();
-//        user.setName("hachimi");
-//
-//        User newUser = userService.getUser(user);
-//
-//        if (newUser != null) {
-//            System.out.println(newUser.getName());
-//        }
-//        else {
-//            System.out.println("user==null");
-//        }
+        User user = new User();
+        user.setName("hachimi");
 
-        System.out.println(userService.getName());
+        User newUser = userService.getUser(user);
+
+        if (newUser != null) {
+            System.out.println(newUser.getName());
+        }
+        else {
+            System.out.println("user==null");
+        }
+
+//        System.out.println(userService.getName());
 
 
     }
