@@ -3,8 +3,12 @@ package cn.edu.scnu.rpchachimi.proxy;
 
 import cn.edu.scnu.rpchachimi.RpcApplication;
 import cn.edu.scnu.rpchachimi.config.RpcConfig;
+import cn.edu.scnu.rpchachimi.constant.RpcConstant;
 import cn.edu.scnu.rpchachimi.model.RpcRequest;
 import cn.edu.scnu.rpchachimi.model.RpcResponse;
+import cn.edu.scnu.rpchachimi.model.ServiceMetaInfo;
+import cn.edu.scnu.rpchachimi.registry.Registry;
+import cn.edu.scnu.rpchachimi.registry.RegistryFactory;
 import cn.edu.scnu.rpchachimi.serializer.JdkSerializer;
 import cn.edu.scnu.rpchachimi.serializer.Serializer;
 import cn.edu.scnu.rpchachimi.serializer.SerializerFactory;
@@ -15,6 +19,7 @@ import cn.hutool.http.HttpResponse;
 import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * 服务代理（JDK 动态代理）
@@ -46,10 +51,22 @@ public class ServiceProxy implements InvocationHandler {
         try {
             // 序列化
             byte[] bodyBytes = serializer.serialize(rpcRequest);
-            // 发送请求
-            // todo 注意，这里地址被硬编码了（需要使用注册中心和服务发现机制解决）
 
-            try (HttpResponse httpResponse = HttpRequest.post("http://localhost:8080")
+            RpcConfig rpcConfig = RpcApplication.getRpcConfig();
+            Registry registry = RegistryFactory.getInstance(rpcConfig.getRegistryConfig().getRegistry());
+
+            ServiceMetaInfo serviceMetaInfo = new ServiceMetaInfo();
+            serviceMetaInfo.setServiceName(method.getDeclaringClass().getName());
+
+            List<ServiceMetaInfo> serviceMetaInfoList = registry.serviceDiscovery(serviceMetaInfo.getServiceKey());
+
+            if (serviceMetaInfoList.size() == 0) {
+                throw new RuntimeException("未找到服务");
+            }
+
+            ServiceMetaInfo selectServiceMetaInfo = serviceMetaInfoList.get(0);
+
+            try (HttpResponse httpResponse = HttpRequest.post(selectServiceMetaInfo.getServiceAddress())
                     .body(bodyBytes)
                     .execute()) {
                 byte[] result = httpResponse.bodyBytes();

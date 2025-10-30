@@ -3,8 +3,11 @@ package cn.edu.scnu.rpchachimi;
 
 
 import cn.edu.scnu.rpchachimi.config.ConfigUtils;
+import cn.edu.scnu.rpchachimi.config.RegistryConfig;
 import cn.edu.scnu.rpchachimi.config.RpcConfig;
 import cn.edu.scnu.rpchachimi.constant.RpcConstant;
+import cn.edu.scnu.rpchachimi.registry.Registry;
+import cn.edu.scnu.rpchachimi.registry.RegistryFactory;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -24,6 +27,14 @@ public class RpcApplication {
     private static void init(RpcConfig newRpcConfig) {
         rpcConfig = newRpcConfig;
         log.info("rpc init, config = {}", newRpcConfig.toString());
+
+        RegistryConfig registryConfig = newRpcConfig.getRegistryConfig();
+
+        Registry registry = RegistryFactory.getInstance(registryConfig.getRegistry());
+
+        registry.init(registryConfig);
+
+        log.info("registry init, registry = {}", registryConfig.getRegistry());
     }
 
     /**
