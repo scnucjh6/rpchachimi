@@ -27,6 +27,8 @@ public class HttpServerHandler implements Handler<HttpServerRequest> {
 //        final Serializer serializer = new JdkSerializer();
         final Serializer serializer = SerializerFactory.getInstance(RpcApplication.getRpcConfig().getSerializer());
 
+        System.out.println("使用序列化器进行反序列化：" + serializer.getClass().getName());
+
 
         // 记录日志
         System.out.println("Received request: " + request.method() + " " + request.uri());

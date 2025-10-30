@@ -34,7 +34,7 @@ public class ServiceProxy implements InvocationHandler {
 
         final Serializer serializer = SerializerFactory.getInstance(RpcApplication.getRpcConfig().getSerializer());
 
-        System.out.println(serializer.getClass());
+        System.out.println("使用序列化器进行序列化：" + serializer.getClass().getName());
 
         // 构造请求
         RpcRequest rpcRequest = RpcRequest.builder()
