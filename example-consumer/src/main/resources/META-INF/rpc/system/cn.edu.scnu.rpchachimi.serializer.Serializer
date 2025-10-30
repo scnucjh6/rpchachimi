@@ -1,0 +1,6 @@
+jdk=cn.edu.scnu.rpchachimi.serializer.JdkSerializer
+hessian1=cn.edu.scnu.rpchachimi.serializer.HessianSerializer
+json=cn.edu.scnu.rpchachimi.serializer.JsonSerializer
+kryo=cn.edu.scnu.rpchachimi.serializer.KryoSerializer
+
+hessian=cn.edu.scnu.rpchachimi.serializer.JdkSerializer
