@@ -39,15 +39,17 @@ public class EtcdRegistry implements Registry {
         client = Client.builder()
                 .endpoints(registryConfig.getAddress())
                 .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
-                .keepaliveTime(Duration.ofSeconds(30))
-                .keepaliveTimeout(Duration.ofSeconds(5))
-                .maxInboundMessageSize(32 * 1024 * 1024)
+//                .keepaliveTime(Duration.ofSeconds(30))
+//                .keepaliveTimeout(Duration.ofSeconds(5))
+//                .maxInboundMessageSize(32 * 1024 * 1024)
                 .build();
 
         kvClient = client.getKVClient();
         leaseClient = client.getLeaseClient();
 
         heartBeat();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(this::destroy));
     }
 
     @Override
@@ -88,7 +90,6 @@ public class EtcdRegistry implements Registry {
             if (serviceLeaseMap.containsKey(registerKey)) {
                 Long leaseId = serviceLeaseMap.get(registerKey);
                 leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
-                serviceLeaseMap.remove(registerKey);
                 System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
             } else {
                 // 如果没有租约信息，直接删除key
@@ -102,6 +103,25 @@ public class EtcdRegistry implements Registry {
 
         localRegisterNodeKeySet.remove(registerKey);
     }
+
+    public void unRegister(String registerKey) {
+        try {
+            // 撤销租约并删除key
+            if (serviceLeaseMap.containsKey(registerKey)) {
+                Long leaseId = serviceLeaseMap.get(registerKey);
+                leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
+                System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
+            } else {
+                // 如果没有租约信息，直接删除key
+                kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
+                System.out.println("服务key删除成功: " + registerKey);
+            }
+        } catch (Exception e) {
+            System.err.println("注销服务失败: " + registerKey);
+            e.printStackTrace();
+        }
+    }
+
 
     @Override
     public List<ServiceMetaInfo> serviceDiscovery(String serviceKey) {
@@ -139,17 +159,8 @@ public class EtcdRegistry implements Registry {
         // 注销所有服务
         for (String key : localRegisterNodeKeySet) {
             try {
-                String serviceNodeKey = key.substring(ETCD_ROOT_PATH.length());
-                String[] parts = serviceNodeKey.split(":");
-
-                if (parts.length >= 4) {
-                    ServiceMetaInfo serviceMetaInfo = new ServiceMetaInfo();
-                    serviceMetaInfo.setServiceName(parts[0]);
-                    serviceMetaInfo.setServiceVersion(parts[1]);
-                    serviceMetaInfo.setServiceHost(parts[2]);
-                    serviceMetaInfo.setServicePort(Integer.parseInt(parts[3]));
-                    unRegister(serviceMetaInfo);
-                }
+                unRegister(key);
+//                kvClient.delete(ByteSequence.from(key, StandardCharsets.UTF_8));
             } catch (Exception e) {
                 System.err.println("销毁时注销服务失败: " + key);
             }
@@ -169,6 +180,8 @@ public class EtcdRegistry implements Registry {
         System.out.println("ETCD注册中心销毁完成");
     }
 
+    public static int fail = 0, total = 0;
+
     @Override
     public void heartBeat() {
         // 10秒执行一次心跳
@@ -183,6 +196,7 @@ public class EtcdRegistry implements Registry {
                 // 使用异步执行避免阻塞定时任务线程
                 CompletableFuture.runAsync(() -> {
                     for (String key : localRegisterNodeKeySet) {
+                        total++;
                         try {
                             Long leaseId = serviceLeaseMap.get(key);
                             if (leaseId == null) {
@@ -209,9 +223,12 @@ public class EtcdRegistry implements Registry {
                             } catch (Exception ex) {
                                 System.err.println("重试注册失败 key: " + key);
                                 ex.printStackTrace();
+                                fail++;
                             }
                         }
+
                     }
+                    System.out.println("-------本轮心跳完毕------" + fail + "/" + total);
                 }).exceptionally(throwable -> {
                     System.err.println("心跳任务执行异常: " + throwable.getMessage());
                     return null;
