@@ -64,6 +64,7 @@ public class ServiceProxy implements InvocationHandler {
                 throw new RuntimeException("未找到服务");
             }
 
+            //TODO 当前取匹配接口名的第一个服务，版本默认为1.0
             ServiceMetaInfo selectServiceMetaInfo = serviceMetaInfoList.get(0);
 
             try (HttpResponse httpResponse = HttpRequest.post(selectServiceMetaInfo.getServiceAddress())

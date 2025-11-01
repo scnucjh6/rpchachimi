@@ -40,7 +40,7 @@ public class ServiceMetaInfo {
      *
      * @return name:version
      */
-    public String getServiceKey() {
+    public String getServiceKey() {//serviceName::serviceVersion
         // 后续可扩展服务分组
         // return String.format("%s:%s:%s", serviceName, serviceVersion, serviceGroup);
         return String.format("%s:%s", serviceName, serviceVersion);

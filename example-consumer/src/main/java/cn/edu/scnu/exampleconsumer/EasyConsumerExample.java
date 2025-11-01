@@ -18,6 +18,7 @@ public class EasyConsumerExample {
         user.setName("hachimi");
 
         User newUser = userService.getUser(user);
+        newUser = userService.getUser(user);
 
         if (newUser != null) {
             System.out.println(newUser.getName());

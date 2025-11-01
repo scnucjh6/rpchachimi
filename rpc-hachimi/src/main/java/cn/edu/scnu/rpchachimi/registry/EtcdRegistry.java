@@ -2,20 +2,20 @@ package cn.edu.scnu.rpchachimi.registry;
 
 import cn.edu.scnu.rpchachimi.config.RegistryConfig;
 import cn.edu.scnu.rpchachimi.model.ServiceMetaInfo;
-import cn.hutool.core.collection.CollUtil;
+
+import cn.hutool.core.collection.ConcurrentHashSet;
 import cn.hutool.cron.CronUtil;
 import cn.hutool.cron.task.Task;
 import cn.hutool.json.JSONUtil;
 import io.etcd.jetcd.*;
 import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
+import io.etcd.jetcd.watch.WatchEvent;
 import io.grpc.StatusRuntimeException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -27,21 +27,32 @@ public class EtcdRegistry implements Registry {
     private KV kvClient;
     private Lease leaseClient;
 
-    private final Set<String> localRegisterNodeKeySet = new HashSet<>();
+    private final Map<String, ServiceMetaInfo> localRegisterNodeKeyMap = new HashMap<>();
     private final ConcurrentHashMap<String, Long> serviceLeaseMap = new ConcurrentHashMap<>();
 
     private static final String ETCD_ROOT_PATH = "/rpc/";
     private static final long TTL = 30L;
     private static final long HEARTBEAT_INTERVAL = 10L;
 
+    /**
+     * 注册中心服务缓存
+     */
+    private final RegistryServiceCache registryServiceCache = new RegistryServiceCache();
+
+    /**
+     * 正在监听的 key 集合
+     */
+    private final Set<String> watchingKeySet = new ConcurrentHashSet<>();
+
+
     @Override
     public void init(RegistryConfig registryConfig) {
         client = Client.builder()
                 .endpoints(registryConfig.getAddress())
                 .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
-//                .keepaliveTime(Duration.ofSeconds(30))
-//                .keepaliveTimeout(Duration.ofSeconds(5))
-//                .maxInboundMessageSize(32 * 1024 * 1024)
+                .keepaliveTime(Duration.ofSeconds(30))
+                .keepaliveTimeout(Duration.ofSeconds(5))
+                .keepaliveWithoutCalls(true)
                 .build();
 
         kvClient = client.getKVClient();
@@ -54,7 +65,11 @@ public class EtcdRegistry implements Registry {
 
     @Override
     public void register(ServiceMetaInfo serviceMetaInfo) throws Exception {
-        String registerKey = ETCD_ROOT_PATH + serviceMetaInfo.getServiceNodeKey();
+
+        String registerKey = serviceMetaInfo.getServiceNodeKey();
+
+        if (!registerKey.startsWith(ETCD_ROOT_PATH))
+            registerKey = ETCD_ROOT_PATH + registerKey;
 
         // 如果已注册，先清理旧租约
         if (serviceLeaseMap.containsKey(registerKey)) {
@@ -73,10 +88,24 @@ public class EtcdRegistry implements Registry {
         ByteSequence value = ByteSequence.from(JSONUtil.toJsonStr(serviceMetaInfo), StandardCharsets.UTF_8);
 
         PutOption putOption = PutOption.builder().withLeaseId(leaseId).build();
-        kvClient.put(key, value, putOption).get(5, TimeUnit.SECONDS);
+        
+        // 增加重试机制
+        int maxRetries = 3;
+        for (int i = 0; i < maxRetries; i++) {
+            try {
+                kvClient.put(key, value, putOption).get(5, TimeUnit.SECONDS);
+                break; // 成功则跳出循环
+            } catch (Exception e) {
+                if (i == maxRetries - 1) {
+                    throw e; // 最后一次重试仍然失败，抛出异常
+                }
+                System.err.println("注册服务失败，正在进行第 " + (i+1) + " 次重试: " + registerKey);
+                Thread.sleep(1000); // 等待1秒后重试
+            }
+        }
 
         // 更新本地缓存
-        localRegisterNodeKeySet.add(registerKey);
+        localRegisterNodeKeyMap.put(registerKey, serviceMetaInfo);
         serviceLeaseMap.put(registerKey, leaseId);
 
         System.out.println("服务注册成功: " + registerKey + ", 租约ID: " + leaseId);
@@ -85,23 +114,7 @@ public class EtcdRegistry implements Registry {
     @Override
     public void unRegister(ServiceMetaInfo serviceMetaInfo) {
         String registerKey = ETCD_ROOT_PATH + serviceMetaInfo.getServiceNodeKey();
-        try {
-            // 撤销租约并删除key
-            if (serviceLeaseMap.containsKey(registerKey)) {
-                Long leaseId = serviceLeaseMap.get(registerKey);
-                leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
-                System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
-            } else {
-                // 如果没有租约信息，直接删除key
-                kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
-                System.out.println("服务key删除成功: " + registerKey);
-            }
-        } catch (Exception e) {
-            System.err.println("注销服务失败: " + registerKey);
-            e.printStackTrace();
-        }
-
-        localRegisterNodeKeySet.remove(registerKey);
+        unRegister(registerKey);
     }
 
     public void unRegister(String registerKey) {
@@ -109,8 +122,21 @@ public class EtcdRegistry implements Registry {
             // 撤销租约并删除key
             if (serviceLeaseMap.containsKey(registerKey)) {
                 Long leaseId = serviceLeaseMap.get(registerKey);
-                leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
-                System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
+                // 增加重试机制
+                int maxRetries = 3;
+                for (int i = 0; i < maxRetries; i++) {
+                    try {
+                        leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
+                        System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
+                        break;
+                    } catch (Exception e) {
+                        if (i == maxRetries - 1) {
+                            throw e; // 最后一次重试仍然失败，抛出异常
+                        }
+                        System.err.println("注销服务失败，正在进行第 " + (i+1) + " 次重试: " + registerKey);
+                        Thread.sleep(1000); // 等待1秒后重试
+                    }
+                }
             } else {
                 // 如果没有租约信息，直接删除key
                 kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
@@ -123,8 +149,13 @@ public class EtcdRegistry implements Registry {
     }
 
 
-    @Override
     public List<ServiceMetaInfo> serviceDiscovery(String serviceKey) {
+        // 优先从缓存获取服务
+        List<ServiceMetaInfo> cachedServiceMetaInfoList = registryServiceCache.readCache(serviceKey);
+        if (cachedServiceMetaInfoList != null) {
+            return cachedServiceMetaInfoList;
+        }
+
         // 前缀搜索，结尾一定要加 '/'
         String searchPrefix = ETCD_ROOT_PATH + serviceKey + "/";
 
@@ -134,20 +165,58 @@ public class EtcdRegistry implements Registry {
             List<KeyValue> keyValues = kvClient.get(
                             ByteSequence.from(searchPrefix, StandardCharsets.UTF_8),
                             getOption)
-                    .get(5, TimeUnit.SECONDS)
+                    .get()
                     .getKvs();
-
             // 解析服务信息
-            return keyValues.stream()
+            List<ServiceMetaInfo> serviceMetaInfoList = keyValues.stream()
                     .map(keyValue -> {
+                        String key = keyValue.getKey().toString(StandardCharsets.UTF_8);
+                        // 监听 key 的变化
+                        watch(key);
                         String value = keyValue.getValue().toString(StandardCharsets.UTF_8);
                         return JSONUtil.toBean(value, ServiceMetaInfo.class);
                     })
                     .collect(Collectors.toList());
+            // 写入服务缓存
+            registryServiceCache.writeCache(serviceKey, serviceMetaInfoList);
+            return serviceMetaInfoList;
         } catch (Exception e) {
             throw new RuntimeException("获取服务列表失败", e);
         }
     }
+
+    /**
+     * 监听（消费端）
+     *
+     * @param serviceNodeKey
+     */
+    @Override
+    public void watch(String serviceNodeKey) {
+        Watch watchClient = client.getWatchClient();
+        // 之前未被监听，开启监听
+        boolean newWatch = watchingKeySet.add(serviceNodeKey);
+        if (newWatch) {
+            watchClient.watch(ByteSequence.from(serviceNodeKey, StandardCharsets.UTF_8), response -> {
+                for (WatchEvent event : response.getEvents()) {
+                    switch (event.getEventType()) {
+                        // key 删除时触发
+                        case DELETE:
+                            // 清理注册服务缓存
+                            registryServiceCache.clearCache(serviceNodeKey);
+                            break;
+                        case PUT:
+                            registryServiceCache.clearCache(serviceNodeKey);
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            });
+        }
+    }
+
+
+
 
     @Override
     public void destroy() {
@@ -157,7 +226,7 @@ public class EtcdRegistry implements Registry {
         CronUtil.stop();
 
         // 注销所有服务
-        for (String key : localRegisterNodeKeySet) {
+        for (String key : localRegisterNodeKeyMap.keySet()) {
             try {
                 unRegister(key);
 //                kvClient.delete(ByteSequence.from(key, StandardCharsets.UTF_8));
@@ -195,7 +264,8 @@ public class EtcdRegistry implements Registry {
 
                 // 使用异步执行避免阻塞定时任务线程
                 CompletableFuture.runAsync(() -> {
-                    for (String key : localRegisterNodeKeySet) {
+                    
+                    for (String key : localRegisterNodeKeyMap.keySet()) {
                         total++;
                         try {
                             Long leaseId = serviceLeaseMap.get(key);
@@ -206,7 +276,7 @@ public class EtcdRegistry implements Registry {
 
                             // 使用keepAliveOnce续租
                             leaseClient.keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
-                            System.out.println("心跳续租成功: " + key + ", 租约ID: " + leaseId);
+//                            System.out.println("心跳续租成功: " + key + ", 租约ID: " + leaseId);
 
                         } catch (Exception e) {
                             System.err.println("续签失败 key: " + key);
@@ -219,7 +289,8 @@ public class EtcdRegistry implements Registry {
 
                             // 重试逻辑：尝试重新注册
                             try {
-                                retryRegister(key);
+                                register(localRegisterNodeKeyMap.get(key));
+                                System.out.println("重新注册成功 key: " + key);
                             } catch (Exception ex) {
                                 System.err.println("重试注册失败 key: " + key);
                                 ex.printStackTrace();
@@ -231,6 +302,7 @@ public class EtcdRegistry implements Registry {
                     System.out.println("-------本轮心跳完毕------" + fail + "/" + total);
                 }).exceptionally(throwable -> {
                     System.err.println("心跳任务执行异常: " + throwable.getMessage());
+                    throwable.printStackTrace();
                     return null;
                 });
             }
@@ -251,43 +323,18 @@ public class EtcdRegistry implements Registry {
             return true;
         } catch (Exception e) {
             System.err.println("ETCD连接健康检查失败: " + e.getMessage());
+            e.printStackTrace();
             return false;
         }
     }
-
-    /**
-     * 重试注册
-     */
-    private void retryRegister(String registerKey) throws Exception {
-        System.out.println("开始重试注册: " + registerKey);
-
-        // 从key解析服务信息
-        String serviceNodeKey = registerKey.substring(ETCD_ROOT_PATH.length());
-        String[] parts = serviceNodeKey.split(":");
-
-        if (parts.length >= 4) {
-            ServiceMetaInfo serviceMetaInfo = new ServiceMetaInfo();
-            serviceMetaInfo.setServiceName(parts[0]);
-            serviceMetaInfo.setServiceVersion(parts[1]);
-            serviceMetaInfo.setServiceHost(parts[2]);
-            serviceMetaInfo.setServicePort(Integer.parseInt(parts[3]));
-
-            // 重新注册
-            register(serviceMetaInfo);
-            System.out.println("重试注册成功: " + registerKey);
-        } else {
-            throw new IllegalArgumentException("无效的注册key格式: " + registerKey);
-        }
-    }
-
     /**
      * 获取服务统计信息（用于监控）
      */
     public void printServiceStats() {
         System.out.println("=== 服务注册统计 ===");
-        System.out.println("本地注册服务数量: " + localRegisterNodeKeySet.size());
+        System.out.println("本地注册服务数量: " + localRegisterNodeKeyMap.size());
         System.out.println("活跃租约数量: " + serviceLeaseMap.size());
-        System.out.println("本地注册服务列表: " + localRegisterNodeKeySet);
+        System.out.println("本地注册服务列表: " + localRegisterNodeKeyMap);
         System.out.println("活跃租约映射: " + serviceLeaseMap);
     }
 }
