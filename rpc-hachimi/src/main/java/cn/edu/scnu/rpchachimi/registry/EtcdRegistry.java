@@ -16,9 +16,7 @@ import io.grpc.StatusRuntimeException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.stream.Collectors;
 
 public class EtcdRegistry implements Registry {
@@ -44,9 +42,17 @@ public class EtcdRegistry implements Registry {
      */
     private final Set<String> watchingKeySet = new ConcurrentHashSet<>();
 
+    /**
+     * 公用租约ID
+     */
+    private long leaseId = -1;
+
+    private RegistryConfig registryConfig;
+
 
     @Override
     public void init(RegistryConfig registryConfig) {
+        this.registryConfig = registryConfig;
         client = Client.builder()
                 .endpoints(registryConfig.getAddress())
                 .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
@@ -57,6 +63,7 @@ public class EtcdRegistry implements Registry {
 
         kvClient = client.getKVClient();
         leaseClient = client.getLeaseClient();
+
 
         heartBeat();
 
@@ -74,15 +81,15 @@ public class EtcdRegistry implements Registry {
         // 如果已注册，先清理旧租约
         if (serviceLeaseMap.containsKey(registerKey)) {
             try {
-                leaseClient.revoke(serviceLeaseMap.get(registerKey)).get(5, TimeUnit.SECONDS);
                 serviceLeaseMap.remove(registerKey);
             } catch (Exception e) {
                 System.err.println("撤销旧租约失败: " + registerKey + ", 错误: " + e.getMessage());
             }
         }
 
-        // 创建新租约
-        long leaseId = leaseClient.grant(TTL).get(5, TimeUnit.SECONDS).getID();
+        if (leaseId == -1) {
+            leaseId = leaseClient.grant(TTL).get(5, TimeUnit.SECONDS).getID();
+        }
 
         ByteSequence key = ByteSequence.from(registerKey, StandardCharsets.UTF_8);
         ByteSequence value = ByteSequence.from(JSONUtil.toJsonStr(serviceMetaInfo), StandardCharsets.UTF_8);
@@ -118,30 +125,33 @@ public class EtcdRegistry implements Registry {
     }
 
     public void unRegister(String registerKey) {
+
         try {
             // 撤销租约并删除key
-            if (serviceLeaseMap.containsKey(registerKey)) {
-                Long leaseId = serviceLeaseMap.get(registerKey);
-                // 增加重试机制
-                int maxRetries = 3;
-                for (int i = 0; i < maxRetries; i++) {
-                    try {
-                        leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
-                        System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
-                        break;
-                    } catch (Exception e) {
-                        if (i == maxRetries - 1) {
-                            throw e; // 最后一次重试仍然失败，抛出异常
-                        }
-                        System.err.println("注销服务失败，正在进行第 " + (i+1) + " 次重试: " + registerKey);
-                        Thread.sleep(1000); // 等待1秒后重试
-                    }
-                }
-            } else {
-                // 如果没有租约信息，直接删除key
-                kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
-                System.out.println("服务key删除成功: " + registerKey);
-            }
+//            if (serviceLeaseMap.containsKey(registerKey)) {
+//                Long leaseId = serviceLeaseMap.get(registerKey);
+//                // 增加重试机制
+//                int maxRetries = 3;
+//                for (int i = 0; i < maxRetries; i++) {
+//                    try {
+//                        leaseClient.revoke(leaseId).get(5, TimeUnit.SECONDS);
+//                        System.out.println("服务注销成功: " + registerKey + ", 租约ID: " + leaseId);
+//                        break;
+//                    } catch (Exception e) {
+//                        if (i == maxRetries - 1) {
+//                            throw e; // 最后一次重试仍然失败，抛出异常
+//                        }
+//                        System.err.println("注销服务失败，正在进行第 " + (i+1) + " 次重试: " + registerKey);
+//                        Thread.sleep(1000); // 等待1秒后重试
+//                    }
+//                }
+//            } else {
+//                // 如果没有租约信息，直接删除key
+//                kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
+//                System.out.println("服务key删除成功: " + registerKey);
+//            }
+            kvClient.delete(ByteSequence.from(registerKey, StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS);
+            System.out.println("服务key删除成功: " + registerKey);
         } catch (Exception e) {
             System.err.println("注销服务失败: " + registerKey);
             e.printStackTrace();
@@ -254,7 +264,7 @@ public class EtcdRegistry implements Registry {
     @Override
     public void heartBeat() {
         // 10秒执行一次心跳
-        CronUtil.schedule("*/10 * * * * *", new Task() {
+        CronUtil.schedule("*/1 * * * * *", new Task() {
             @Override
             public void execute() {
                 if (!isConnectionHealthy()) {
@@ -265,41 +275,53 @@ public class EtcdRegistry implements Registry {
                 // 使用异步执行避免阻塞定时任务线程
                 CompletableFuture.runAsync(() -> {
                     
-                    for (String key : localRegisterNodeKeyMap.keySet()) {
-                        total++;
-                        try {
-                            Long leaseId = serviceLeaseMap.get(key);
-                            if (leaseId == null) {
-                                System.err.println("未找到租约ID，跳过心跳: " + key);
-                                continue;
-                            }
+//                    for (String key : localRegisterNodeKeyMap.keySet()) {
+//                        total++;
+//                        try {
+//                            Long leaseId = serviceLeaseMap.get(key);
+//                            if (leaseId == null) {
+//                                System.err.println("未找到租约ID，跳过心跳: " + key);
+//                                continue;
+//                            }
+//
+//                            // 使用keepAliveOnce续租
+//                            leaseClient.keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
+////                            System.out.println("心跳续租成功: " + key + ", 租约ID: " + leaseId);
+//
+//                        } catch (Exception e) {
+//                            System.err.println("续签失败 key: " + key);
+//
+//                            if (e.getCause() instanceof StatusRuntimeException) {
+//                                StatusRuntimeException statusException = (StatusRuntimeException) e.getCause();
+//                                System.err.println("gRPC状态: " + statusException.getStatus() +
+//                                        ", 描述: " + statusException.getStatus().getDescription());
+//                            }
+//
+//                            // 重试逻辑：尝试重新注册
+//                            try {
+//                                register(localRegisterNodeKeyMap.get(key));
+//                                System.out.println("重新注册成功 key: " + key);
+//                            } catch (Exception ex) {
+//                                System.err.println("重试注册失败 key: " + key);
+//                                ex.printStackTrace();
+//                                fail++;
+//                            }
+//                        }
+//
+//                    }
+//                    System.out.println("-------本轮心跳完毕------" + fail + "/" + total);
 
-                            // 使用keepAliveOnce续租
-                            leaseClient.keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
-//                            System.out.println("心跳续租成功: " + key + ", 租约ID: " + leaseId);
-
-                        } catch (Exception e) {
-                            System.err.println("续签失败 key: " + key);
-
-                            if (e.getCause() instanceof StatusRuntimeException) {
-                                StatusRuntimeException statusException = (StatusRuntimeException) e.getCause();
-                                System.err.println("gRPC状态: " + statusException.getStatus() +
-                                        ", 描述: " + statusException.getStatus().getDescription());
-                            }
-
-                            // 重试逻辑：尝试重新注册
-                            try {
-                                register(localRegisterNodeKeyMap.get(key));
-                                System.out.println("重新注册成功 key: " + key);
-                            } catch (Exception ex) {
-                                System.err.println("重试注册失败 key: " + key);
-                                ex.printStackTrace();
-                                fail++;
-                            }
-                        }
-
+                    //直接续约公共id
+                    try {
+                        leaseClient.keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
+                        System.out.println("心跳续租成功: " + leaseId);
+                    } catch (InterruptedException e) {
+                        throw new RuntimeException(e);
+                    } catch (ExecutionException e) {
+                        throw new RuntimeException(e);
+                    } catch (TimeoutException e) {
+                        throw new RuntimeException(e);
                     }
-                    System.out.println("-------本轮心跳完毕------" + fail + "/" + total);
                 }).exceptionally(throwable -> {
                     System.err.println("心跳任务执行异常: " + throwable.getMessage());
                     throwable.printStackTrace();
@@ -324,6 +346,35 @@ public class EtcdRegistry implements Registry {
         } catch (Exception e) {
             System.err.println("ETCD连接健康检查失败: " + e.getMessage());
             e.printStackTrace();
+            
+            // 尝试重新建立连接
+            try {
+                System.out.println("尝试重新连接ETCD...");
+                // 关闭现有客户端
+                if (client != null) {
+                    client.close();
+                }
+                
+                client = Client.builder()
+                        .endpoints(registryConfig.getAddress())
+                        .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
+                        .keepaliveTime(Duration.ofSeconds(30))
+                        .keepaliveTimeout(Duration.ofSeconds(5))
+                        .keepaliveWithoutCalls(true)
+                        .build();
+                        
+                kvClient = client.getKVClient();
+                leaseClient = client.getLeaseClient();
+                
+                // 再次尝试健康检查
+                client.getClusterClient().listMember().get(3, TimeUnit.SECONDS);
+                System.out.println("ETCD重新连接成功");
+                return true;
+            } catch (Exception reConnectException) {
+                System.err.println("ETCD重新连接失败: " + reConnectException.getMessage());
+                reConnectException.printStackTrace();
+            }
+            
             return false;
         }
     }

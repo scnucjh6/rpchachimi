@@ -5,6 +5,8 @@ import cn.edu.scnu.rpchachimi.config.RegistryConfig;
 import cn.edu.scnu.rpchachimi.model.ServiceMetaInfo;
 
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 
 public interface Registry {
 
