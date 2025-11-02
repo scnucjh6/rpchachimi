@@ -57,13 +57,12 @@ public class EtcdRegistry implements Registry {
                 .endpoints(registryConfig.getAddress())
                 .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
                 .keepaliveTime(Duration.ofSeconds(30))
-                .keepaliveTimeout(Duration.ofSeconds(5))
+                .keepaliveTimeout(Duration.ofSeconds(10))
                 .keepaliveWithoutCalls(true)
                 .build();
 
         kvClient = client.getKVClient();
         leaseClient = client.getLeaseClient();
-
 
         heartBeat();
 
@@ -95,7 +94,7 @@ public class EtcdRegistry implements Registry {
         ByteSequence value = ByteSequence.from(JSONUtil.toJsonStr(serviceMetaInfo), StandardCharsets.UTF_8);
 
         PutOption putOption = PutOption.builder().withLeaseId(leaseId).build();
-        
+
         // 增加重试机制
         int maxRetries = 3;
         for (int i = 0; i < maxRetries; i++) {
@@ -267,6 +266,11 @@ public class EtcdRegistry implements Registry {
         CronUtil.schedule("*/1 * * * * *", new Task() {
             @Override
             public void execute() {
+                //如果leaseId为-1，说明这个客户端没有注册方法，不执行
+                if (leaseId == -1) {
+                    return;
+                }
+
                 if (!isConnectionHealthy()) {
                     System.err.println("ETCD连接不健康，跳过本次心跳");
                     return;
@@ -274,7 +278,7 @@ public class EtcdRegistry implements Registry {
 
                 // 使用异步执行避免阻塞定时任务线程
                 CompletableFuture.runAsync(() -> {
-                    
+
 //                    for (String key : localRegisterNodeKeyMap.keySet()) {
 //                        total++;
 //                        try {
@@ -314,7 +318,7 @@ public class EtcdRegistry implements Registry {
                     //直接续约公共id
                     try {
                         leaseClient.keepAliveOnce(leaseId).get(5, TimeUnit.SECONDS);
-                        System.out.println("心跳续租成功: " + leaseId);
+//                        System.out.println("心跳续租成功: " + leaseId);
                     } catch (InterruptedException e) {
                         throw new RuntimeException(e);
                     } catch (ExecutionException e) {
@@ -346,7 +350,7 @@ public class EtcdRegistry implements Registry {
         } catch (Exception e) {
             System.err.println("ETCD连接健康检查失败: " + e.getMessage());
             e.printStackTrace();
-            
+
             // 尝试重新建立连接
             try {
                 System.out.println("尝试重新连接ETCD...");
@@ -354,7 +358,7 @@ public class EtcdRegistry implements Registry {
                 if (client != null) {
                     client.close();
                 }
-                
+
                 client = Client.builder()
                         .endpoints(registryConfig.getAddress())
                         .connectTimeout(Duration.ofMillis(registryConfig.getTimeout()))
@@ -362,10 +366,10 @@ public class EtcdRegistry implements Registry {
                         .keepaliveTimeout(Duration.ofSeconds(5))
                         .keepaliveWithoutCalls(true)
                         .build();
-                        
+
                 kvClient = client.getKVClient();
                 leaseClient = client.getLeaseClient();
-                
+
                 // 再次尝试健康检查
                 client.getClusterClient().listMember().get(3, TimeUnit.SECONDS);
                 System.out.println("ETCD重新连接成功");
@@ -374,7 +378,7 @@ public class EtcdRegistry implements Registry {
                 System.err.println("ETCD重新连接失败: " + reConnectException.getMessage());
                 reConnectException.printStackTrace();
             }
-            
+
             return false;
         }
     }
